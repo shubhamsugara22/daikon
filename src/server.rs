@@ -13,7 +13,8 @@ use rust_kv_store::{
     config::StoreConfig,
     kv_store::KvStore,
 };
-use rustls::ServerConfig;
+use rustls::server::WebPkiClientVerifier;
+use rustls::{RootCertStore, ServerConfig};
 use std::env;
 use std::fs::File;
 use std::io::{BufReader, ErrorKind};
@@ -91,8 +92,21 @@ async fn main() -> std::io::Result<()> {
     let tls_key_path = env::var("KV_TLS_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty());
+    let tls_client_ca_path = env::var("KV_TLS_CLIENT_CA")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    if tls_client_ca_path.is_some() && (tls_cert_path.is_none() || tls_key_path.is_none()) {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "KV_TLS_CERT and KV_TLS_KEY must be set when KV_TLS_CLIENT_CA is configured",
+        ));
+    }
     let tls_config = match (tls_cert_path, tls_key_path) {
-        (Some(cert), Some(key)) => Some(load_tls_config(Path::new(&cert), Path::new(&key))?),
+        (Some(cert), Some(key)) => Some(load_tls_config(
+            Path::new(&cert),
+            Path::new(&key),
+            tls_client_ca_path.as_deref().map(Path::new),
+        )?),
         (Some(_), None) => {
             return Err(std::io::Error::new(
                 ErrorKind::InvalidInput,
@@ -655,7 +669,11 @@ async fn main() -> std::io::Result<()> {
     server.await
 }
 
-fn load_tls_config(cert_path: &Path, key_path: &Path) -> std::io::Result<ServerConfig> {
+fn load_tls_config(
+    cert_path: &Path,
+    key_path: &Path,
+    client_ca_path: Option<&Path>,
+) -> std::io::Result<ServerConfig> {
     let mut cert_reader = BufReader::new(File::open(cert_path)?);
     let cert_chain =
         rustls_pemfile::certs(&mut cert_reader).collect::<Result<Vec<_>, std::io::Error>>()?;
@@ -680,8 +698,44 @@ fn load_tls_config(cert_path: &Path, key_path: &Path) -> std::io::Result<ServerC
         )
     })?;
 
-    ServerConfig::builder()
-        .with_no_client_auth()
+    let builder = ServerConfig::builder();
+    let builder = if let Some(client_ca_path) = client_ca_path {
+        let mut ca_reader = BufReader::new(File::open(client_ca_path)?);
+        let ca_certs =
+            rustls_pemfile::certs(&mut ca_reader).collect::<Result<Vec<_>, std::io::Error>>()?;
+        if ca_certs.is_empty() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "TLS client CA file contains no PEM certificates: {}",
+                    client_ca_path.display()
+                ),
+            ));
+        }
+
+        let mut roots = RootCertStore::empty();
+        for ca_cert in ca_certs {
+            roots.add(ca_cert).map_err(|error| {
+                std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Invalid TLS client CA certificate: {}", error),
+                )
+            })?;
+        }
+        let client_verifier = WebPkiClientVerifier::builder(roots.into())
+            .build()
+            .map_err(|error| {
+                std::io::Error::new(
+                    ErrorKind::InvalidData,
+                    format!("Failed to build TLS client verifier: {}", error),
+                )
+            })?;
+        builder.with_client_cert_verifier(client_verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+
+    builder
         .with_single_cert(cert_chain, private_key)
         .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))
 }

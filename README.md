@@ -151,6 +151,7 @@ All settings are via environment variables. Defaults are shown.
 | `KV_CORS_ORIGIN` | _(none)_ | Allowed CORS origin (omit for permissive) |
 | `KV_TLS_CERT` | _(none)_ | PEM certificate chain path; enables native HTTPS when paired with `KV_TLS_KEY` |
 | `KV_TLS_KEY` | _(none)_ | PEM private key path; enables native HTTPS when paired with `KV_TLS_CERT` |
+| `KV_TLS_CLIENT_CA` | _(none)_ | PEM CA bundle that signed accepted client certificates; enables required mutual TLS |
 | `KV_RATE_LIMIT_ENABLED` | `true` | Enable per-IP request rate limiting |
 | `KV_RATE_LIMIT_PER_SECOND` | `50` | Sustained requests/sec allowed per IP |
 | `KV_RATE_LIMIT_BURST` | `100` | Burst capacity per IP before throttling |
@@ -190,6 +191,8 @@ cargo run --bin server
 ```
 
 For Docker, mount the PEM files read-only and set `KV_TLS_CERT` and `KV_TLS_KEY` to their container paths, for example `-v "$PWD/certs:/certs:ro" -p 8443:8443`.
+
+For mutual TLS, also set `KV_TLS_CLIENT_CA=/certs/client-ca.pem`. Clients must present a certificate signed by that CA; certificates without a valid chain are rejected during the TLS handshake.
 
 ## Project layout
 
