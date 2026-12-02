@@ -90,6 +90,26 @@ async fn test_api_memory_profile_endpoint() {
 }
 
 #[actix_web::test]
+async fn test_api_metrics_endpoint_includes_store_metrics() {
+    let store = Arc::new(RwLock::new(KvStore::new()));
+    let app = awtest::init_service(
+        App::new()
+            .app_data(web::Data::from(store))
+            .service(web::scope("/api").route("/metrics", web::get().to(api::metrics))),
+    )
+    .await;
+
+    let req = awtest::TestRequest::get().uri("/api/metrics").to_request();
+    let resp = awtest::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    let body = awtest::read_body(resp).await;
+    let body = std::str::from_utf8(&body).unwrap();
+    assert!(body.contains("kv_total_keys 0"));
+    assert!(body.contains("kv_memory_bytes "));
+}
+
+#[actix_web::test]
 async fn test_api_pitr_snapshot_and_list() {
     let temp_dir = TempDir::new().unwrap();
     let wal = Arc::new(Wal::new(temp_dir.path().join("test.wal")).unwrap());

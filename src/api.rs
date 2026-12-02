@@ -8,7 +8,7 @@ use crate::kv_store::KvStore;
 use crate::lua;
 use crate::pitr::Pitr;
 use crate::pubsub::{PubSub, PubSubMessage};
-use crate::replication::{ReplicationMaster, ReplicationReplica};
+use crate::replication::{ReplicaStatus, ReplicationMaster, ReplicationReplica};
 use crate::wal::{Wal, WalEntry, WalOperation};
 
 pub type WebKvStore = web::Data<RwLock<KvStore>>;
@@ -799,7 +799,11 @@ pub async fn get_memory_profile(store: WebKvStore) -> impl Responder {
     HttpResponse::Ok().json(profile)
 }
 
-pub async fn metrics(store: WebKvStore) -> impl Responder {
+pub async fn metrics(
+    store: WebKvStore,
+    master: Option<WebReplicationMaster>,
+    replica: Option<WebReplicationReplica>,
+) -> impl Responder {
     let store = store.read();
     let stats = store.stats();
     let profile = store.memory_profile();
@@ -809,7 +813,7 @@ pub async fn metrics(store: WebKvStore) -> impl Responder {
         0.0
     };
 
-    let body = format!(
+    let mut body = format!(
         concat!(
             "kv_total_keys {}\n",
             "kv_total_reads {}\n",
@@ -831,6 +835,51 @@ pub async fn metrics(store: WebKvStore) -> impl Responder {
         profile.total_bytes,
         stats.evictions,
     );
+
+    if let Some(master) = master {
+        let replicas = master.get_replicas_info();
+        let mut healthy = 0u64;
+        let mut lagging = 0u64;
+        let mut disconnected = 0u64;
+        let mut lag_entries = 0u64;
+        for replica in &replicas {
+            lag_entries = lag_entries.saturating_add(replica.lag);
+            match replica.status {
+                ReplicaStatus::Healthy => healthy += 1,
+                ReplicaStatus::Lagging => lagging += 1,
+                ReplicaStatus::Disconnected => disconnected += 1,
+            }
+        }
+        body.push_str(&format!(
+            concat!(
+                "kv_replication_replicas_total {}\n",
+                "kv_replication_replicas_healthy {}\n",
+                "kv_replication_replicas_lagging {}\n",
+                "kv_replication_replicas_disconnected {}\n",
+                "kv_replication_lag_entries {}\n"
+            ),
+            replicas.len(),
+            healthy,
+            lagging,
+            disconnected,
+            lag_entries,
+        ));
+    }
+
+    if let Some(replica) = replica {
+        let status = replica.get_status();
+        let last_sync = status.last_successful_sync_unix_secs.unwrap_or(0);
+        let last_sync_duration = status.last_sync_duration_ms.unwrap_or(0);
+        body.push_str(&format!(
+            concat!(
+                "kv_replication_last_applied_index {}\n",
+                "kv_replication_lag_entries {}\n",
+                "kv_replication_last_sync_unix_seconds {}\n",
+                "kv_replication_last_sync_duration_milliseconds {}\n"
+            ),
+            status.last_applied_index, status.lag_entries, last_sync, last_sync_duration,
+        ));
+    }
 
     HttpResponse::Ok()
         .insert_header((
