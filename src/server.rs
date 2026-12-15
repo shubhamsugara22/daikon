@@ -49,6 +49,10 @@ async fn main() -> std::io::Result<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
+    let shutdown_timeout_secs: u64 = env::var("KV_SHUTDOWN_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30);
     let api_key = env::var("KV_API_KEY")
         .ok()
         .filter(|value| !value.is_empty());
@@ -651,19 +655,35 @@ async fn main() -> std::io::Result<()> {
     // Spawn shutdown signal handler
     tokio::spawn(async move {
         shutdown_signal().await;
-        info!("Shutdown signal received, saving store...");
+        info!(
+            "Shutdown signal received, draining for up to {} seconds before persistence",
+            shutdown_timeout_secs
+        );
 
-        // Save store before shutdown (scope ensures guard is dropped before await)
-        {
+        let shutdown_result = tokio::time::timeout(
+            Duration::from_secs(shutdown_timeout_secs),
+            async {
+                server_handle.stop(true).await;
+
+                // Save after the graceful drain completes so in-flight writes can finish.
+                let store_guard = store_for_shutdown.read();
+                match store_guard.save_with_version(&store_path_for_shutdown, 5) {
+                    Ok(_) => info!("Store saved successfully to {:?}", store_path_for_shutdown),
+                    Err(e) => error!("Failed to save store: {}", e),
+                }
+            },
+        )
+        .await;
+
+        if shutdown_result.is_err() {
+            error!("Graceful shutdown timed out; forced termination may lose unsaved state");
+            server_handle.stop(false).await;
+
             let store_guard = store_for_shutdown.read();
-            match store_guard.save_with_version(&store_path_for_shutdown, 5) {
-                Ok(_) => info!("Store saved successfully to {:?}", store_path_for_shutdown),
-                Err(e) => error!("Failed to save store: {}", e),
+            if let Err(e) = store_guard.save_with_version(&store_path_for_shutdown, 5) {
+                error!("Failed to save store after shutdown timeout: {}", e);
             }
         }
-
-        // Stop the server gracefully
-        server_handle.stop(true).await;
     });
 
     server.await

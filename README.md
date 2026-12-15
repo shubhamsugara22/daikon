@@ -139,6 +139,7 @@ All settings are via environment variables. Defaults are shown.
 | `KV_SNAPSHOTS_DIR` | `snapshots` | Snapshot directory |
 | `KV_SNAPSHOT_INTERVAL_SECS` | `0` (disabled) | Auto-snapshot interval |
 | `KV_TTL_CLEANUP_INTERVAL_SECS` | `0` (disabled) | Background expired-key cleanup interval |
+| `KV_SHUTDOWN_TIMEOUT_SECS` | `30` | Maximum time to complete graceful drain and persistence |
 | `KV_SNAPSHOT_COMPRESSION` | `none` | Snapshot compression: `none`, `gzip`, `zstd` |
 | `KV_AT_REST_KEY` | _(none)_ | Optional 32-byte hex/base64 key for AES-256-GCM WAL and snapshot encryption |
 | `KV_AT_REST_OLD_KEYS` | _(none)_ | Comma-separated old 32-byte hex/base64 keys accepted for decryption during key rotation |
@@ -321,6 +322,7 @@ The following production hardening features have been implemented and fully test
 - **Store Persistence**: Automatic save before shutdown
 - **Configurable Path**: `KV_STORE_PATH` env var controls save location (default: `server_store.json`)
 - **Clean Termination**: Server stops after completing graceful shutdown sequence
+- **Drain Timeout**: Set `KV_SHUTDOWN_TIMEOUT_SECS` to bound graceful drain and persistence (default: `30` seconds)
 
 ### Test Coverage
 
