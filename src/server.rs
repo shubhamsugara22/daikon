@@ -24,6 +24,64 @@ use std::time::Duration;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
+fn invalid_startup_config(name: &str, detail: &str) -> std::io::Error {
+    std::io::Error::new(
+        ErrorKind::InvalidInput,
+        format!("Invalid startup configuration for {}: {}", name, detail),
+    )
+}
+
+fn parse_u64_env(name: &str, default: u64) -> std::io::Result<u64> {
+    match env::var(name) {
+        Ok(raw) => raw.parse::<u64>().map_err(|_| {
+            invalid_startup_config(name, &format!("expected a non-negative integer, got {:?}", raw))
+        }),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(invalid_startup_config(name, &error.to_string())),
+    }
+}
+
+fn parse_usize_env(name: &str, default: usize) -> std::io::Result<usize> {
+    match env::var(name) {
+        Ok(raw) => raw.parse::<usize>().map_err(|_| {
+            invalid_startup_config(name, &format!("expected a non-negative integer, got {:?}", raw))
+        }),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(invalid_startup_config(name, &error.to_string())),
+    }
+}
+
+fn parse_bool_env(name: &str, default: bool) -> std::io::Result<bool> {
+    match env::var(name) {
+        Ok(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => Ok(true),
+            "0" | "false" | "no" | "off" => Ok(false),
+            _ => Err(invalid_startup_config(
+                name,
+                &format!("expected true/false, got {:?}", raw),
+            )),
+        },
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(invalid_startup_config(name, &error.to_string())),
+    }
+}
+
+fn validate_bind_address(bind: &str) -> std::io::Result<()> {
+    let host_port = bind.rsplit_once(':').ok_or_else(|| {
+        invalid_startup_config("KV_BIND", "expected HOST:PORT, for example 0.0.0.0:8080")
+    })?;
+    if host_port.0.is_empty() {
+        return Err(invalid_startup_config("KV_BIND", "host cannot be empty"));
+    }
+    let port = host_port.1.parse::<u16>().map_err(|_| {
+        invalid_startup_config("KV_BIND", "port must be an integer from 1 to 65535")
+    })?;
+    if port == 0 {
+        return Err(invalid_startup_config("KV_BIND", "port must be greater than 0"));
+    }
+    Ok(())
+}
+
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // Initialize tracing subscriber for structured logging
@@ -36,57 +94,45 @@ async fn main() -> std::io::Result<()> {
         .init();
 
     let bind = env::var("KV_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    validate_bind_address(&bind)?;
     let store_path =
         PathBuf::from(env::var("KV_STORE_PATH").unwrap_or_else(|_| "server_store.json".into()));
     let wal_path = PathBuf::from(env::var("KV_WAL_PATH").unwrap_or_else(|_| "server.wal".into()));
     let snapshots_dir =
         PathBuf::from(env::var("KV_SNAPSHOTS_DIR").unwrap_or_else(|_| "snapshots".into()));
-    let snapshot_interval_secs: u64 = env::var("KV_SNAPSHOT_INTERVAL_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let ttl_cleanup_interval_secs: u64 = env::var("KV_TTL_CLEANUP_INTERVAL_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let shutdown_timeout_secs: u64 = env::var("KV_SHUTDOWN_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(30);
+    let snapshot_interval_secs = parse_u64_env("KV_SNAPSHOT_INTERVAL_SECS", 0)?;
+    let ttl_cleanup_interval_secs = parse_u64_env("KV_TTL_CLEANUP_INTERVAL_SECS", 0)?;
+    let shutdown_timeout_secs = parse_u64_env("KV_SHUTDOWN_TIMEOUT_SECS", 30)?;
+    if shutdown_timeout_secs == 0 {
+        return Err(invalid_startup_config(
+            "KV_SHUTDOWN_TIMEOUT_SECS",
+            "must be greater than 0",
+        ))
+    }
     let api_key = env::var("KV_API_KEY")
         .ok()
         .filter(|value| !value.is_empty());
-    let lua_enabled = env::var("KV_ENABLE_LUA")
-        .ok()
-        .map(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "no"
-            )
-        })
-        .unwrap_or(true);
-    let max_lua_script_bytes: usize = env::var("KV_MAX_LUA_SCRIPT_BYTES")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(16 * 1024);
+    let lua_enabled = parse_bool_env("KV_ENABLE_LUA", true)?;
+    let max_lua_script_bytes = parse_usize_env("KV_MAX_LUA_SCRIPT_BYTES", 16 * 1024)?;
+    if max_lua_script_bytes == 0 {
+        return Err(invalid_startup_config(
+            "KV_MAX_LUA_SCRIPT_BYTES",
+            "must be greater than 0",
+        ))
+    }
 
     // Server resource limits
-    let max_payload_bytes: usize = env::var("KV_MAX_PAYLOAD_BYTES")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(16 * 1024 * 1024); // 16 MB default
-    let workers: usize = env::var("KV_WORKERS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(0); // 0 = num logical CPUs (actix default)
-    let max_connections: usize = env::var("KV_MAX_CONNECTIONS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(25000);
-    let max_memory_bytes: usize = env::var("KV_MAX_MEMORY_BYTES")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or_else(|| StoreConfig::default().max_memory_bytes);
+    let max_payload_bytes = parse_usize_env("KV_MAX_PAYLOAD_BYTES", 16 * 1024 * 1024)?;
+    let workers = parse_usize_env("KV_WORKERS", 0)?;
+    let max_connections = parse_usize_env("KV_MAX_CONNECTIONS", 25000)?;
+    let max_memory_bytes =
+        parse_usize_env("KV_MAX_MEMORY_BYTES", StoreConfig::default().max_memory_bytes)?;
+    if max_payload_bytes == 0 {
+        return Err(invalid_startup_config("KV_MAX_PAYLOAD_BYTES", "must be greater than 0"));
+    }
+    if max_connections == 0 {
+        return Err(invalid_startup_config("KV_MAX_CONNECTIONS", "must be greater than 0"));
+    }
     let cors_origin = env::var("KV_CORS_ORIGIN").ok();
 
     // Optional native TLS/HTTPS configuration
@@ -127,41 +173,67 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Per-IP rate limiting
-    let rate_limit_enabled = env::var("KV_RATE_LIMIT_ENABLED")
-        .ok()
-        .map(|value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "no"
-            )
-        })
-        .unwrap_or(true);
-    let rate_limit_per_second: u64 = env::var("KV_RATE_LIMIT_PER_SECOND")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(50)
-        .max(1);
-    let rate_limit_burst: u32 = env::var("KV_RATE_LIMIT_BURST")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(100)
-        .max(1);
+    let rate_limit_enabled = parse_bool_env("KV_RATE_LIMIT_ENABLED", true)?;
+    let rate_limit_per_second = parse_u64_env("KV_RATE_LIMIT_PER_SECOND", 50)?;
+    let rate_limit_burst_u64 = parse_u64_env("KV_RATE_LIMIT_BURST", 100)?;
+    if rate_limit_burst_u64 > u32::MAX as u64 {
+        return Err(invalid_startup_config(
+            "KV_RATE_LIMIT_BURST",
+            &format!("must not exceed {}", u32::MAX),
+        ))
+    }
+    let rate_limit_burst = rate_limit_burst_u64 as u32;
+    if rate_limit_per_second == 0 {
+        return Err(invalid_startup_config("KV_RATE_LIMIT_PER_SECOND", "must be greater than 0"));
+    }
+    if rate_limit_burst == 0 {
+        return Err(invalid_startup_config("KV_RATE_LIMIT_BURST", "must be greater than 0"));
+    }
 
     // Replication configuration
     let node_role = env::var("KV_NODE_ROLE")
         .unwrap_or_else(|_| "master".into())
+        .trim()
         .to_lowercase();
+    if !matches!(node_role.as_str(), "master" | "replica") {
+        return Err(invalid_startup_config(
+            "KV_NODE_ROLE",
+            "expected master or replica",
+        ))
+    }
     let replication_role = match node_role.as_str() {
         "replica" => ReplicationRole::Replica,
         _ => ReplicationRole::Master,
     };
-    let master_url = env::var("KV_MASTER_URL").ok();
+    let master_url = env::var("KV_MASTER_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    if replication_role == ReplicationRole::Replica {
+        match master_url.as_deref() {
+            Some(url) if url.starts_with("http://") || url.starts_with("https://") => {}
+            Some(_) => {
+                return Err(invalid_startup_config(
+                    "KV_MASTER_URL",
+                    "expected an http:// or https:// URL",
+                ))
+            }
+            None => {
+                return Err(invalid_startup_config(
+                    "KV_MASTER_URL",
+                    "must be set when KV_NODE_ROLE=replica",
+                ))
+            }
+        }
+    }
     let replica_id =
         env::var("KV_REPLICA_ID").unwrap_or_else(|_| format!("replica-{}", bind.replace(":", "-")));
-    let replication_poll_interval_secs: u64 = env::var("KV_REPLICATION_POLL_INTERVAL")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(5);
+    let replication_poll_interval_secs = parse_u64_env("KV_REPLICATION_POLL_INTERVAL", 5)?;
+    if replication_poll_interval_secs == 0 {
+        return Err(invalid_startup_config(
+            "KV_REPLICATION_POLL_INTERVAL",
+            "must be greater than 0",
+        ))
+    }
     // Replicas send the active secret; masters also accept previous secrets during rotation.
     let replication_secret = env::var("KV_REPLICATION_SECRET")
         .ok()
@@ -308,10 +380,8 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Keyspace notifications
-    let keyspace_notifications_enabled = env::var("KV_KEYSPACE_NOTIFICATIONS")
-        .ok()
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+    let keyspace_notifications_enabled =
+        parse_bool_env("KV_KEYSPACE_NOTIFICATIONS", false)?;
     if keyspace_notifications_enabled {
         kv_store.set_keyspace_notifications_enabled(true);
         info!("Keyspace notifications ENABLED");
@@ -660,9 +730,8 @@ async fn main() -> std::io::Result<()> {
             shutdown_timeout_secs
         );
 
-        let shutdown_result = tokio::time::timeout(
-            Duration::from_secs(shutdown_timeout_secs),
-            async {
+        let shutdown_result =
+            tokio::time::timeout(Duration::from_secs(shutdown_timeout_secs), async {
                 server_handle.stop(true).await;
 
                 // Save after the graceful drain completes so in-flight writes can finish.
@@ -671,9 +740,8 @@ async fn main() -> std::io::Result<()> {
                     Ok(_) => info!("Store saved successfully to {:?}", store_path_for_shutdown),
                     Err(e) => error!("Failed to save store: {}", e),
                 }
-            },
-        )
-        .await;
+            })
+            .await;
 
         if shutdown_result.is_err() {
             error!("Graceful shutdown timed out; forced termination may lose unsaved state");
