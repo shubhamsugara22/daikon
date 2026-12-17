@@ -34,7 +34,10 @@ fn invalid_startup_config(name: &str, detail: &str) -> std::io::Error {
 fn parse_u64_env(name: &str, default: u64) -> std::io::Result<u64> {
     match env::var(name) {
         Ok(raw) => raw.parse::<u64>().map_err(|_| {
-            invalid_startup_config(name, &format!("expected a non-negative integer, got {:?}", raw))
+            invalid_startup_config(
+                name,
+                &format!("expected a non-negative integer, got {:?}", raw),
+            )
         }),
         Err(env::VarError::NotPresent) => Ok(default),
         Err(error) => Err(invalid_startup_config(name, &error.to_string())),
@@ -44,7 +47,10 @@ fn parse_u64_env(name: &str, default: u64) -> std::io::Result<u64> {
 fn parse_usize_env(name: &str, default: usize) -> std::io::Result<usize> {
     match env::var(name) {
         Ok(raw) => raw.parse::<usize>().map_err(|_| {
-            invalid_startup_config(name, &format!("expected a non-negative integer, got {:?}", raw))
+            invalid_startup_config(
+                name,
+                &format!("expected a non-negative integer, got {:?}", raw),
+            )
         }),
         Err(env::VarError::NotPresent) => Ok(default),
         Err(error) => Err(invalid_startup_config(name, &error.to_string())),
@@ -77,7 +83,10 @@ fn validate_bind_address(bind: &str) -> std::io::Result<()> {
         invalid_startup_config("KV_BIND", "port must be an integer from 1 to 65535")
     })?;
     if port == 0 {
-        return Err(invalid_startup_config("KV_BIND", "port must be greater than 0"));
+        return Err(invalid_startup_config(
+            "KV_BIND",
+            "port must be greater than 0",
+        ));
     }
     Ok(())
 }
@@ -107,7 +116,7 @@ async fn main() -> std::io::Result<()> {
         return Err(invalid_startup_config(
             "KV_SHUTDOWN_TIMEOUT_SECS",
             "must be greater than 0",
-        ))
+        ));
     }
     let api_key = env::var("KV_API_KEY")
         .ok()
@@ -118,20 +127,28 @@ async fn main() -> std::io::Result<()> {
         return Err(invalid_startup_config(
             "KV_MAX_LUA_SCRIPT_BYTES",
             "must be greater than 0",
-        ))
+        ));
     }
 
     // Server resource limits
     let max_payload_bytes = parse_usize_env("KV_MAX_PAYLOAD_BYTES", 16 * 1024 * 1024)?;
     let workers = parse_usize_env("KV_WORKERS", 0)?;
     let max_connections = parse_usize_env("KV_MAX_CONNECTIONS", 25000)?;
-    let max_memory_bytes =
-        parse_usize_env("KV_MAX_MEMORY_BYTES", StoreConfig::default().max_memory_bytes)?;
+    let max_memory_bytes = parse_usize_env(
+        "KV_MAX_MEMORY_BYTES",
+        StoreConfig::default().max_memory_bytes,
+    )?;
     if max_payload_bytes == 0 {
-        return Err(invalid_startup_config("KV_MAX_PAYLOAD_BYTES", "must be greater than 0"));
+        return Err(invalid_startup_config(
+            "KV_MAX_PAYLOAD_BYTES",
+            "must be greater than 0",
+        ));
     }
     if max_connections == 0 {
-        return Err(invalid_startup_config("KV_MAX_CONNECTIONS", "must be greater than 0"));
+        return Err(invalid_startup_config(
+            "KV_MAX_CONNECTIONS",
+            "must be greater than 0",
+        ));
     }
     let cors_origin = env::var("KV_CORS_ORIGIN").ok();
 
@@ -180,14 +197,20 @@ async fn main() -> std::io::Result<()> {
         return Err(invalid_startup_config(
             "KV_RATE_LIMIT_BURST",
             &format!("must not exceed {}", u32::MAX),
-        ))
+        ));
     }
     let rate_limit_burst = rate_limit_burst_u64 as u32;
     if rate_limit_per_second == 0 {
-        return Err(invalid_startup_config("KV_RATE_LIMIT_PER_SECOND", "must be greater than 0"));
+        return Err(invalid_startup_config(
+            "KV_RATE_LIMIT_PER_SECOND",
+            "must be greater than 0",
+        ));
     }
     if rate_limit_burst == 0 {
-        return Err(invalid_startup_config("KV_RATE_LIMIT_BURST", "must be greater than 0"));
+        return Err(invalid_startup_config(
+            "KV_RATE_LIMIT_BURST",
+            "must be greater than 0",
+        ));
     }
 
     // Replication configuration
@@ -199,7 +222,7 @@ async fn main() -> std::io::Result<()> {
         return Err(invalid_startup_config(
             "KV_NODE_ROLE",
             "expected master or replica",
-        ))
+        ));
     }
     let replication_role = match node_role.as_str() {
         "replica" => ReplicationRole::Replica,
@@ -232,7 +255,7 @@ async fn main() -> std::io::Result<()> {
         return Err(invalid_startup_config(
             "KV_REPLICATION_POLL_INTERVAL",
             "must be greater than 0",
-        ))
+        ));
     }
     // Replicas send the active secret; masters also accept previous secrets during rotation.
     let replication_secret = env::var("KV_REPLICATION_SECRET")
@@ -380,8 +403,7 @@ async fn main() -> std::io::Result<()> {
     };
 
     // Keyspace notifications
-    let keyspace_notifications_enabled =
-        parse_bool_env("KV_KEYSPACE_NOTIFICATIONS", false)?;
+    let keyspace_notifications_enabled = parse_bool_env("KV_KEYSPACE_NOTIFICATIONS", false)?;
     if keyspace_notifications_enabled {
         kv_store.set_keyspace_notifications_enabled(true);
         info!("Keyspace notifications ENABLED");
