@@ -129,7 +129,7 @@ For the full endpoint list and detailed examples, see [FEATURES.md](FEATURES.md)
 
 ## Configuration
 
-All settings are via environment variables. Defaults are shown.
+All settings are via environment variables. Defaults are shown. Startup fails fast with an explicit error for malformed integers, booleans, bind addresses, node roles, replica URLs, resource limits, TLS pairings, and replication-key combinations.
 
 | Variable | Default | Description |
 | --- | --- | --- |
