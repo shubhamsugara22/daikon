@@ -345,13 +345,17 @@ async fn test_api_lua_exec_set_and_get() {
 #[actix_web::test]
 async fn test_api_health_and_metrics_endpoints() {
     let store = Arc::new(RwLock::new(KvStore::new()));
+    let readiness = Arc::new(AtomicBool::new(true));
     let app = awtest::init_service(
-        App::new().app_data(web::Data::from(store)).service(
-            web::scope("/api")
-                .route("/health/live", web::get().to(api::health_live))
-                .route("/health/ready", web::get().to(api::health_ready))
-                .route("/metrics", web::get().to(api::metrics)),
-        ),
+        App::new()
+            .app_data(web::Data::from(store))
+            .app_data(web::Data::new(readiness))
+            .service(
+                web::scope("/api")
+                    .route("/health/live", web::get().to(api::health_live))
+                    .route("/health/ready", web::get().to(api::health_ready))
+                    .route("/metrics", web::get().to(api::metrics)),
+            ),
     )
     .await;
 
