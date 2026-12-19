@@ -2,6 +2,8 @@ use actix_web::{http::header, web, HttpRequest, HttpResponse, Responder};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::kv_store::KvStore;
@@ -17,6 +19,7 @@ pub type WebPitr = web::Data<Pitr>;
 pub type WebReplicationMaster = web::Data<ReplicationMaster>;
 pub type WebReplicationReplica = web::Data<ReplicationReplica>;
 pub type WebPubSub = web::Data<PubSub>;
+pub type WebReadiness = web::Data<Arc<AtomicBool>>;
 
 #[derive(Debug, Clone)]
 pub struct ApiRuntimeConfig {
@@ -290,11 +293,26 @@ pub async fn health_live(runtime: Option<web::Data<ApiRuntimeConfig>>) -> impl R
     })
 }
 
-pub async fn health_ready(runtime: Option<web::Data<ApiRuntimeConfig>>) -> impl Responder {
-    HttpResponse::Ok().json(HealthResponse {
-        status: "ready",
-        lua_enabled: runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true),
-    })
+pub async fn health_ready(
+    runtime: Option<web::Data<ApiRuntimeConfig>>,
+    readiness: Option<WebReadiness>,
+) -> impl Responder {
+    let ready = readiness
+        .as_ref()
+        .map(|state| state.load(Ordering::Acquire))
+        .unwrap_or(true);
+
+    if ready {
+        HttpResponse::Ok().json(HealthResponse {
+            status: "ready",
+            lua_enabled: runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true),
+        })
+    } else {
+        HttpResponse::ServiceUnavailable().json(serde_json::json!({
+            "status": "not_ready",
+            "lua_enabled": runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true)
+        }))
+    }
 }
 
 // GET /api/keys/{key}

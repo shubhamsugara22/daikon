@@ -19,6 +19,7 @@ use std::env;
 use std::fs::File;
 use std::io::{BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info};
@@ -409,6 +410,8 @@ async fn main() -> std::io::Result<()> {
         info!("Keyspace notifications ENABLED");
     }
 
+    let readiness = Arc::new(AtomicBool::new(false));
+
     let store = Arc::new(RwLock::new(kv_store));
     let store_for_shutdown = Arc::clone(&store);
     let store_path_for_shutdown = store_path.clone();
@@ -538,6 +541,7 @@ async fn main() -> std::io::Result<()> {
     let replication_master_for_server = replication_master.clone();
     let replication_replica_for_server = replication_replica_instance.clone();
     let pubsub_for_server = Arc::clone(&pubsub);
+    let readiness_for_server = Arc::clone(&readiness);
     let api_runtime_config = ApiRuntimeConfig {
         api_key,
         lua_enabled,
@@ -584,6 +588,7 @@ async fn main() -> std::io::Result<()> {
             .app_data(web::Data::from(Arc::clone(&wal)))
             .app_data(web::Data::from(Arc::clone(&pitr)))
             .app_data(web::Data::from(Arc::clone(&pubsub_for_server)))
+            .app_data(web::Data::from(Arc::clone(&readiness_for_server)))
             .app_data(web::Data::new(api_runtime_config.clone()));
 
         // Add replication master data if in master mode
@@ -741,6 +746,8 @@ async fn main() -> std::io::Result<()> {
     } else {
         server.bind(&bind)?.run()
     };
+
+    readiness.store(true, std::sync::atomic::Ordering::Release);
 
     let server_handle = server.handle();
 

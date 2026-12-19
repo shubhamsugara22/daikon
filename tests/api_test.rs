@@ -3,6 +3,7 @@ use parking_lot::RwLock;
 use rust_kv_store::{
     api, kv_store::KvStore, pitr::Pitr, pubsub::PubSub, replication::ReplicationStatus, wal::Wal,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -70,6 +71,30 @@ async fn test_api_multi_exec_sequence() {
 
     // Execute transaction
     let req = awtest::TestRequest::post().uri("/api/exec").to_request();
+    let resp = awtest::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+}
+
+#[actix_web::test]
+async fn test_api_health_ready_respects_readiness_state() {
+    let readiness = Arc::new(AtomicBool::new(false));
+    let app = awtest::init_service(
+        App::new()
+            .app_data(web::Data::from(readiness.clone()))
+            .service(web::scope("/api").route("/health/ready", web::get().to(api::health_ready))),
+    )
+    .await;
+
+    let req = awtest::TestRequest::get()
+        .uri("/api/health/ready")
+        .to_request();
+    let resp = awtest::call_service(&app, req).await;
+    assert_eq!(resp.status(), 503);
+
+    readiness.store(true, Ordering::Release);
+    let req = awtest::TestRequest::get()
+        .uri("/api/health/ready")
+        .to_request();
     let resp = awtest::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 }
