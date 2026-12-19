@@ -300,7 +300,7 @@ pub async fn health_ready(
     let ready = readiness
         .as_ref()
         .map(|state| state.load(Ordering::Acquire))
-        .unwrap_or(true);
+        .unwrap_or(false);
 
     if ready {
         HttpResponse::Ok().json(HealthResponse {

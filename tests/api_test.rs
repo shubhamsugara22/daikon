@@ -80,7 +80,7 @@ async fn test_api_health_ready_respects_readiness_state() {
     let readiness = Arc::new(AtomicBool::new(false));
     let app = awtest::init_service(
         App::new()
-            .app_data(web::Data::from(readiness.clone()))
+            .app_data(web::Data::new(readiness.clone()))
             .service(web::scope("/api").route("/health/ready", web::get().to(api::health_ready))),
     )
     .await;
