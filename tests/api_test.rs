@@ -3,7 +3,7 @@ use parking_lot::RwLock;
 use rust_kv_store::{
     api, kv_store::KvStore, pitr::Pitr, pubsub::PubSub, replication::ReplicationStatus, wal::Wal,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -77,7 +77,7 @@ async fn test_api_multi_exec_sequence() {
 
 #[actix_web::test]
 async fn test_api_health_ready_respects_readiness_state() {
-    let readiness = Arc::new(AtomicBool::new(false));
+    let readiness = Arc::new(AtomicU8::new(rust_kv_store::api::READINESS_STARTING));
     let app = awtest::init_service(
         App::new()
             .app_data(web::Data::new(readiness.clone()))
@@ -91,12 +91,22 @@ async fn test_api_health_ready_respects_readiness_state() {
     let resp = awtest::call_service(&app, req).await;
     assert_eq!(resp.status(), 503);
 
-    readiness.store(true, Ordering::Release);
+    readiness.store(rust_kv_store::api::READINESS_READY, Ordering::Release);
     let req = awtest::TestRequest::get()
         .uri("/api/health/ready")
         .to_request();
     let resp = awtest::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
+
+    readiness.store(
+        rust_kv_store::api::READINESS_SHUTTING_DOWN,
+        Ordering::Release,
+    );
+    let req = awtest::TestRequest::get()
+        .uri("/api/health/ready")
+        .to_request();
+    let resp = awtest::call_service(&app, req).await;
+    assert_eq!(resp.status(), 503);
 }
 
 #[actix_web::test]
@@ -345,7 +355,7 @@ async fn test_api_lua_exec_set_and_get() {
 #[actix_web::test]
 async fn test_api_health_and_metrics_endpoints() {
     let store = Arc::new(RwLock::new(KvStore::new()));
-    let readiness = Arc::new(AtomicBool::new(true));
+    let readiness = Arc::new(AtomicU8::new(rust_kv_store::api::READINESS_READY));
     let app = awtest::init_service(
         App::new()
             .app_data(web::Data::from(store))

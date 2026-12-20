@@ -2,7 +2,7 @@ use actix_web::{http::header, web, HttpRequest, HttpResponse, Responder};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +19,7 @@ pub type WebPitr = web::Data<Pitr>;
 pub type WebReplicationMaster = web::Data<ReplicationMaster>;
 pub type WebReplicationReplica = web::Data<ReplicationReplica>;
 pub type WebPubSub = web::Data<PubSub>;
-pub type WebReadiness = web::Data<Arc<AtomicBool>>;
+pub type WebReadiness = web::Data<Arc<AtomicU8>>;
 
 #[derive(Debug, Clone)]
 pub struct ApiRuntimeConfig {
@@ -150,6 +150,10 @@ pub struct HealthResponse {
     status: &'static str,
     lua_enabled: bool,
 }
+
+pub const READINESS_STARTING: u8 = 0;
+pub const READINESS_READY: u8 = 1;
+pub const READINESS_SHUTTING_DOWN: u8 = 2;
 
 #[derive(Deserialize)]
 pub struct PublishRequest {
@@ -297,21 +301,24 @@ pub async fn health_ready(
     runtime: Option<web::Data<ApiRuntimeConfig>>,
     readiness: Option<WebReadiness>,
 ) -> impl Responder {
-    let ready = readiness
+    let state = readiness
         .as_ref()
         .map(|state| state.load(Ordering::Acquire))
-        .unwrap_or(false);
+        .unwrap_or(READINESS_STARTING);
 
-    if ready {
-        HttpResponse::Ok().json(HealthResponse {
+    match state {
+        READINESS_READY => HttpResponse::Ok().json(HealthResponse {
             status: "ready",
             lua_enabled: runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true),
-        })
-    } else {
-        HttpResponse::ServiceUnavailable().json(serde_json::json!({
-            "status": "not_ready",
+        }),
+        READINESS_SHUTTING_DOWN => HttpResponse::ServiceUnavailable().json(serde_json::json!({
+            "status": "shutting_down",
             "lua_enabled": runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true)
-        }))
+        })),
+        _ => HttpResponse::ServiceUnavailable().json(serde_json::json!({
+            "status": "starting",
+            "lua_enabled": runtime.as_ref().map(|cfg| cfg.lua_enabled).unwrap_or(true)
+        })),
     }
 }
 

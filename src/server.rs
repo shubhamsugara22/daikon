@@ -19,7 +19,7 @@ use std::env;
 use std::fs::File;
 use std::io::{BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info};
@@ -410,7 +410,7 @@ async fn main() -> std::io::Result<()> {
         info!("Keyspace notifications ENABLED");
     }
 
-    let readiness = Arc::new(AtomicBool::new(false));
+    let readiness = Arc::new(AtomicU8::new(rust_kv_store::api::READINESS_STARTING));
 
     let store = Arc::new(RwLock::new(kv_store));
     let store_for_shutdown = Arc::clone(&store);
@@ -747,13 +747,20 @@ async fn main() -> std::io::Result<()> {
         server.bind(&bind)?.run()
     };
 
-    readiness.store(true, std::sync::atomic::Ordering::Release);
+    readiness.store(
+        rust_kv_store::api::READINESS_READY,
+        std::sync::atomic::Ordering::Release,
+    );
 
     let server_handle = server.handle();
 
     // Spawn shutdown signal handler
     tokio::spawn(async move {
         shutdown_signal().await;
+        readiness.store(
+            rust_kv_store::api::READINESS_SHUTTING_DOWN,
+            std::sync::atomic::Ordering::Release,
+        );
         info!(
             "Shutdown signal received, draining for up to {} seconds before persistence",
             shutdown_timeout_secs
