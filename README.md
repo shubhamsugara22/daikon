@@ -123,7 +123,12 @@ curl http://localhost:8080/api/metrics
 
 # Pattern search
 curl http://localhost:8080/api/keys/pattern/user:*
+
+# Correlation ID (generated if omitted)
+curl -H 'X-Request-ID: client-trace-123' http://localhost:8080/api/health/live
 ```
+
+Every response includes `X-Request-ID`. Valid client-provided IDs are preserved; missing or invalid IDs are replaced with a UUID.
 
 For the full endpoint list and detailed examples, see [FEATURES.md](FEATURES.md).
 

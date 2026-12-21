@@ -27,7 +27,7 @@ use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
 async fn request_id_middleware(
-    mut req: ServiceRequest,
+    req: ServiceRequest,
     next: Next<impl actix_web::body::MessageBody>,
 ) -> Result<ServiceResponse<impl actix_web::body::MessageBody>, Error> {
     let request_id = req
