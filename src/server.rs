@@ -1,8 +1,9 @@
 use actix_cors::Cors;
 use actix_governor::{Governor, GovernorConfigBuilder};
+use actix_web::dev::{ServiceRequest, ServiceResponse};
 use actix_web::http::header;
-use actix_web::middleware::DefaultHeaders;
-use actix_web::{web, App, HttpServer};
+use actix_web::middleware::{from_fn, DefaultHeaders, Next};
+use actix_web::{web, App, Error, HttpMessage, HttpServer};
 use parking_lot::RwLock;
 use rust_kv_store::pitr::Pitr;
 use rust_kv_store::pubsub::PubSub;
@@ -24,6 +25,35 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
+
+async fn request_id_middleware(
+    mut req: ServiceRequest,
+    next: Next<impl actix_web::body::MessageBody>,
+) -> Result<ServiceResponse<impl actix_web::body::MessageBody>, Error> {
+    let request_id = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| {
+            !value.trim().is_empty()
+                && value.len() <= 128
+                && value
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
+        })
+        .map(str::trim)
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    req.extensions_mut().insert(request_id.clone());
+    let mut response = next.call(req).await?;
+    if let Ok(value) = request_id.parse() {
+        response
+            .headers_mut()
+            .insert(header::HeaderName::from_static("x-request-id"), value);
+    }
+    Ok(response)
+}
 
 fn invalid_startup_config(name: &str, detail: &str) -> std::io::Error {
     std::io::Error::new(
@@ -572,6 +602,7 @@ async fn main() -> std::io::Result<()> {
         };
 
         let mut app = App::new()
+            .wrap(from_fn(request_id_middleware))
             .wrap(cors)
             .wrap(Governor::new(&governor_conf_for_server))
             .wrap(actix_web::middleware::Logger::new("%a \"%r\" %s %b %Dms"))
