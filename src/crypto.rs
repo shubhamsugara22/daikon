@@ -8,16 +8,18 @@ use std::path::Path;
 const PREFIX: &str = "DAIKON-ENC1:";
 const NONCE_SIZE: usize = 12;
 
+type KeyRing = (Option<[u8; 32]>, Vec<[u8; 32]>);
+
 fn decode_key(raw: &str) -> Result<[u8; 32], String> {
     let decoded = hex::decode(raw)
-        .or_else(|_| STANDARD.decode(&raw))
+        .or_else(|_| STANDARD.decode(raw))
         .map_err(|_| "encryption keys must be 32-byte hex or base64".to_string())?;
     decoded
         .try_into()
         .map_err(|_| "encryption keys must decode to exactly 32 bytes".to_string())
 }
 
-fn keys_from_env() -> Result<(Option<[u8; 32]>, Vec<[u8; 32]>), String> {
+fn keys_from_env() -> Result<KeyRing, String> {
     let active = std::env::var("KV_AT_REST_KEY")
         .ok()
         .filter(|value| !value.trim().is_empty())
