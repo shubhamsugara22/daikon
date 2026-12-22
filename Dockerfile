@@ -32,6 +32,6 @@ ENV KV_SNAPSHOTS_DIR=/app/snapshots
 EXPOSE 8080 8443
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-	CMD sh -c 'if [ -n "$KV_TLS_CERT" ]; then curl -kfsS https://localhost:8443/api/health/live; else curl -fsS http://localhost:8080/api/health/live; fi' || exit 1
+	CMD sh -c 'port=$(printf "%s" "$KV_BIND" | awk -F: "{print $NF}"); if [ -n "$KV_TLS_CERT" ]; then curl -kfsS "https://localhost:${port}/api/health/ready"; else curl -fsS "http://localhost:${port}/api/health/ready"; fi' || exit 1
 
 CMD ["server"]
