@@ -38,7 +38,7 @@ services:
       test:
         [
           "CMD-SHELL",
-          'port=$(printf "%s" "$KV_BIND" | awk -F: "{print $NF}"); if [ -n "$KV_TLS_CERT" ]; then curl -kfsS "https://localhost:${port}/api/health/ready"; else curl -fsS "http://localhost:${port}/api/health/ready"; fi',
+          'port=${KV_BIND##*:}; if [ -n "$KV_TLS_CERT" ]; then curl -kfsS "https://localhost:${port}/api/health/ready"; else curl -fsS "http://localhost:${port}/api/health/ready"; fi',
         ]
       interval: 15s
       timeout: 3s
