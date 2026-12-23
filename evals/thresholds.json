@@ -1,0 +1,16 @@
+{
+  "load": {
+    "error_rate_max": 0.001,
+    "get_set_p99_ms_max": 20.0,
+    "warmup_secs": 120,
+    "duration_secs": 900,
+    "clients": [10, 50, 100],
+    "payload_bytes": [128, 1024, 10240],
+    "mix": { "get": 0.7, "set": 0.2, "atomic": 0.1 }
+  },
+  "reliability": {
+    "rpo_seconds_max": 60,
+    "rto_seconds_max": 900,
+    "shutdown_timeout_secs": 30
+  }
+}
